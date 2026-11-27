@@ -1544,10 +1544,10 @@ export default function DoctorPanel({ currentUser, onLogout, onUserUpdate = () =
                                                                             ? 'Loading nearby hospitals...'
                                                                             : hospitalLoadError || 'Select from the live nearby list'}
                                                                     </span>
-                                                                    <span className="dp-hospital-count">{hospitalOptions.length} found</span>
+                                                                    <span className="dp-hospital-count">{filteredHospitalOptions.length} found{filteredHospitalOptions.length > 20 ? ' (first 20 shown)' : ''}</span>
                                                                 </div>
                                                                 {filteredHospitalOptions.length > 0 ? (
-                                                                    filteredHospitalOptions.map((hospitalOption) => (
+                                                                    filteredHospitalOptions.slice(0, 20).map((hospitalOption) => (
                                                                         <button
                                                                             key={hospitalOption.key}
                                                                             type="button"
@@ -2137,10 +2137,10 @@ export default function DoctorPanel({ currentUser, onLogout, onUserUpdate = () =
                                                         ? 'Loading nearby hospitals...'
                                                         : hospitalLoadError || 'Select from the live nearby list'}
                                                 </span>
-                                                <span className="dp-hospital-count">{hospitalOptions.length} found</span>
+                                                <span className="dp-hospital-count">{filteredHospitalOptions.length} found{filteredHospitalOptions.length > 20 ? ' (first 20 shown)' : ''}</span>
                                             </div>
                                             {filteredHospitalOptions.length > 0 ? (
-                                                filteredHospitalOptions.map((hospital) => (
+                                                filteredHospitalOptions.slice(0, 20).map((hospital) => (
                                                     <button
                                                         key={hospital.key}
                                                         type="button"

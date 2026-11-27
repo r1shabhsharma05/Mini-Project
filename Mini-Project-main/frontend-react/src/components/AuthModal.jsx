@@ -23,11 +23,15 @@ const STYLES = `
   position: fixed; inset: 0; z-index: 1000;
   display: flex; align-items: center; justify-content: center;
   padding: 20px;
-  opacity: 0; pointer-events: none;
-  transition: opacity 0.4s ease;
+  /* Taller-than-viewport content used to clip at the top (flex centering
+     overflows both ends) with nowhere to scroll. Let the overlay scroll and
+     centre the card with margin:auto so the top is always reachable. */
+  overflow-y: auto; overscroll-behavior: contain;
+  opacity: 0; pointer-events: none; visibility: hidden;
+  transition: opacity 0.4s ease, visibility 0.4s ease;
 }
 .auth-overlay.open {
-  opacity: 1; pointer-events: all;
+  opacity: 1; pointer-events: all; visibility: visible;
 }
 .auth-overlay-bg {
   position: absolute; inset: 0;
@@ -43,6 +47,7 @@ const STYLES = `
   position: relative; z-index: 2;
   perspective: 1200px;
   width: 100%; max-width: 920px;
+  margin: auto;
   animation: sceneIn 0.6s cubic-bezier(0.23,1,0.32,1) both;
 }
 @keyframes sceneIn {
@@ -62,7 +67,7 @@ const STYLES = `
   position: absolute; inset: 0;
   backface-visibility: hidden;
   display: grid; grid-template-columns: 1fr 1fr;
-  border-radius: 28px; overflow: hidden;
+  border-radius: 28px; overflow-x: hidden; overflow-y: auto;
   border: 1px solid var(--auth-border);
   box-shadow: 0 0 80px rgba(0,229,255,0.1), 0 40px 100px rgba(0,0,0,0.6);
 }
@@ -491,6 +496,9 @@ export default function AuthModal({ isOpen, onClose, isSignUpMode, setIsSignUpMo
         result = await supabaseClient.auth.signUp({
           email, password,
           options: {
+            // Confirmation links return to the app when Confirm Email is on
+            // (Supabase dashboard: Auth → Providers → Email → Confirm email).
+            emailRedirectTo: window.location.origin,
             data: {
               first_name: firstName,
               last_name: lastName,
@@ -779,14 +787,9 @@ export default function AuthModal({ isOpen, onClose, isSignUpMode, setIsSignUpMo
                           value={email} onChange={e => setEmail(e.target.value)} required />
                         <span className="inp-icon">✉️</span>
                       </div>
-                      {authRole === 'admin' && !isSignUpMode && (
-                        <div style={{ marginTop: '8px', fontSize: '.76rem', color: 'var(--auth-muted)' }}>
-                          Use admin@gmail.com / admin123
-                        </div>
-                      )}
                     </div>
 
-                    <div className="inp-group">
+                  <div className="inp-group">
                       <label className="inp-label"><span className="lbl-icon">🔑</span>Password</label>
                       <div className="inp-wrap">
                         <input className="auth-input" type={showPassword ? 'text' : 'password'}

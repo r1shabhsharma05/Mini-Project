@@ -30,11 +30,12 @@ Database schema and SQL migrations now live in `../database/`.
    cp .env.example .env
    ```
    Edit `.env` and add your API keys:
-  - `OLLAMA_BASE_URL` - Ollama server URL (default: `http://127.0.0.1:11434`)
+  - `GEMINI_API_KEY` - Google Gemini key. When set, `/api/chat` and `/api/chat/stream` use Gemini (this is what hosted deployments like Render need, since Ollama does not run there). Optional: `GEMINI_MODEL` (default: `gemini-2.0-flash`).
+  - `OLLAMA_BASE_URL` - Ollama server URL (default: `http://127.0.0.1:11434`). Used only when no `GEMINI_API_KEY` is set.
   - `OLLAMA_MODEL` - Local model name (default: `llama3.2:1b`)
    - `PORT` - Server port (default: 5001)
 
-  Also ensure Ollama is running locally:
+  If neither Gemini nor Ollama is available, the chat endpoints return a 503 that says so, instead of pretending the AI answered. Also ensure Ollama is running locally:
   ```bash
   ollama pull llama3.2
   ollama run llama3.2
@@ -103,7 +104,9 @@ Database schema and SQL migrations now live in `../database/`.
 ```env
 PORT=5001                          # Server port
 NODE_ENV=development               # Environment (development/production)
-OLLAMA_BASE_URL=http://127.0.0.1:11434  # Local Ollama server URL
+GEMINI_API_KEY=                    # Gemini key; when set, chat uses Gemini instead of Ollama
+GEMINI_MODEL=gemini-2.0-flash      # Gemini model (optional)
+OLLAMA_BASE_URL=http://127.0.0.1:11434  # Local Ollama server URL (fallback when no Gemini key)
 OLLAMA_MODEL=llama3.2:1b           # Faster local model name
 OVERPASS_URL=...                   # Optional: Custom Overpass API endpoint
 ```

@@ -188,6 +188,18 @@ This sets up tables, RLS policies, and automated profile trigger logic.
 - Add Docker setup for one-command local environment
 - Add CI workflow for lint, test, and security checks
 
+## Recent fixes (27 Nov 2026)
+
+- AI Assistant: the Send button now sends typed messages (it passed the click event into the chat handler); `/api/chat` uses Gemini when `GEMINI_API_KEY` is set and falls back to local Ollama, with an honest "not set up yet" message when neither is available.
+- Find Service returns only genuine matches (priced catalog services, derived services, or a matching specialty) instead of inventing a service for every hospital.
+- Favorites show real feedback (in-app message instead of a silent return / `window.alert`) and are reachable from the sidebar ("Saved Hospitals").
+- Auth modal is a scrollable centred overlay (no more clipped heading/buttons on short screens); the admin demo credential hint was removed from the login screen.
+- Hospital lists are labelled honestly: "Live" only for OpenStreetMap data, "Sample hospitals" for generated data; the stuck "Loading live hospital data..." text is replaced by a real loading state and an honest empty state. Generated hospital names are de-duplicated and the 0.00 km entry is gone.
+- Landing stats counters fall back to their final values if animation frames are throttled.
+- Doctor hospital dropdown is capped at 20 rendered options and shows the filtered count.
+- Admin panel label reads "Hospitals (200 m – 50 km radius)"; past-dated appointments no longer show as "Upcoming".
+- Google sign-in: the app now listens for auth state changes, so the session from the OAuth callback is picked up after returning to the app.
+
 ## Contributing
 
 1. Fork the repository

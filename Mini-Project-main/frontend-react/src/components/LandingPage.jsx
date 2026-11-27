@@ -184,8 +184,16 @@ function LandingPage({ navScrolled, onShowAuth, currentUser, onContinueToDashboa
     if (heroStats) statsObserver.observe(heroStats)
     if (statsBand) statsObserver.observe(statsBand)
 
+    // Fallback: if requestAnimationFrame is throttled (backgrounded/automated
+    // tab), the counters would stay at 0 forever. 2500ms is past the 1800ms
+    // animation, so this cannot override a running animation.
+    const countsFallbackTimer = window.setTimeout(() => {
+      setCounts({ c1: 2400, c2: 98, c3: 500, sc1: 2400, sc2: 98, sc3: 500, sc4: 120 })
+    }, 2500)
+
     return () => {
       window.clearTimeout(revealFallbackTimer)
+      window.clearTimeout(countsFallbackTimer)
       revealObserver.disconnect()
       statsObserver.disconnect()
     }

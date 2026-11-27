@@ -76,9 +76,22 @@ function App() {
   const getPageStorageKey = (userId) => `${DASHBOARD_PAGE_STORAGE_PREFIX}${userId}`
   const getFilterStorageKey = (userId) => `${DASHBOARD_FILTER_STORAGE_PREFIX}${userId}`
 
-  // Check authentication on mount
+  // Check authentication on mount, and keep the session in sync afterwards —
+  // Google OAuth returns to the app after mount, so a one-time check can miss
+  // the session it establishes (user lands back but stays logged out).
   useEffect(() => {
     checkAuth()
+    const { data: { subscription } } = supabaseClient.auth.onAuthStateChange((_event, session) => {
+      setCurrentUser(session?.user || null)
+      if (session?.user) {
+        const roleFromSession =
+          session.user.user_metadata?.role ||
+          session.user.user_metadata?.account_type ||
+          'user'
+        setAuthRole(roleFromSession === 'doctor' ? 'doctor' : roleFromSession === 'admin' ? 'admin' : 'user')
+      }
+    })
+    return () => subscription.unsubscribe()
   }, [])
 
   // Handle scroll effect for navbar
@@ -143,7 +156,8 @@ function App() {
     } catch (err) {
       console.error('Authentication check failed:', err.message)
       setCurrentUser(null)
-      alert('Warning: Could not connect to Supabase authentication server. Please check your network.')
+      // No blocking alert here: it used to fire during OAuth callback errors
+      // and read as "Google sign-in does not work" even when the session was fine.
     } finally {
       setIsAuthChecking(false)
     }

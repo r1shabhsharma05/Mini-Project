@@ -107,10 +107,9 @@ const getAppointmentDisplayStatus = (appointment) => {
     return 'Pending'
   }
 
-  if (approvalStatus !== 'approved') {
-    if (rawStatus === 'completed') return 'Completed'
-    if (rawStatus === 'upcoming') return 'Upcoming'
-  }
+  if (approvalStatus !== 'approved' && rawStatus === 'completed') return 'Completed'
+  // A past-dated 'upcoming' appointment must fall through to the date check
+  // below, which labels it 'Completed' — it used to return 'Upcoming' here.
 
   const bookingDate = parseLocalDateFromYmd(appointment?.date)
   if (!bookingDate) return 'Upcoming'
@@ -600,6 +599,7 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
   const [userLocation, setUserLocation] = useState(null)
   const [locationError, setLocationError] = useState('')
   const [nearbyMapHospitals, setNearbyMapHospitals] = useState([])
+  const [hospitalsLoading, setHospitalsLoading] = useState(false)
   const [nearbyPlaces, setNearbyPlaces] = useState([])
   const [showHospitalMarkers, setShowHospitalMarkers] = useState(true)
   const [mapZoom, setMapZoom] = useState(13)
@@ -649,11 +649,14 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
     const pairs = safeFavoriteHospitals
       .filter((favorite) => favorite.hospitalKey && favorite.id)
       .map((favorite) => [favorite.hospitalKey, favorite.id])
-    return new Map(pairs)
+    // WHY: the imported Leaflet `Map` component shadows the global `Map`
+    // constructor in this file, so `new Map(pairs)` built a React element
+    // instead of a lookup map and the Save button never flipped to Unsave.
+    return new globalThis.Map(pairs)
   }, [safeFavoriteHospitals])
 
   const getFavoriteIdForHospitalKey = (hospitalKey) => {
-    if (favoriteIdByHospitalKey instanceof Map) {
+    if (favoriteIdByHospitalKey instanceof globalThis.Map) {
       return favoriteIdByHospitalKey.get(hospitalKey)
     }
 
@@ -1093,6 +1096,7 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
   }, [serviceSearchQuery, userLocation?.lat, userLocation?.lng])
 
   const fetchNearbyMapHospitals = async (lat, lng) => {
+    setHospitalsLoading(true)
     try {
       const params = new URLSearchParams({ lat: String(lat), lng: String(lng) })
       const res = await fetch(apiUrl(`/api/hospitals/nearby?${params.toString()}`))
@@ -1116,6 +1120,8 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
       console.error('Failed to fetch hospitals from backend:', error)
       setNearbyMapHospitals([])
       writeNearbyHospitalCache([])
+    } finally {
+      setHospitalsLoading(false)
     }
   }
 
@@ -1974,7 +1980,11 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
   }
 
   const handleToggleFavoriteHospital = async (hospital) => {
-    if (!currentUser?.id) return
+    // Never fail silently: without a logged-in user there is nothing to save to.
+    if (!currentUser?.id) {
+      showAlert('Login required', 'Please log in to save hospitals.')
+      return
+    }
 
     const hospitalKey = getHospitalFavoriteKey(hospital)
     const existingFavoriteId = getFavoriteIdForHospitalKey(hospitalKey)
@@ -2033,7 +2043,9 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
       })
     } catch (error) {
       console.error('Favorite toggle failed:', error)
-      alert('Failed to update saved hospitals. Please try again.')
+      // window.alert() is auto-dismissed by automated browsers and easy to miss;
+      // use the app's own modal so the failure is actually seen.
+      showAlert('Save failed', 'Could not update saved hospitals. Please try again.')
     } finally {
       setFavoriteHospitalKeysPending((prev) => prev.filter((key) => key !== hospitalKey))
     }
@@ -2132,7 +2144,11 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
   }
 
   const handleAIChat = async (prefilledMessage = '') => {
-    const message = (prefilledMessage || chatInput).trim()
+    // The Send button used to pass the click event here; a non-string argument
+    // made .trim() throw and the typed message never sent. Only a non-empty
+    // string counts as a prefill — '' must still fall back to the typed input.
+    const prefill = typeof prefilledMessage === 'string' ? prefilledMessage : ''
+    const message = (prefill || chatInput || '').trim()
     if (!message) return
 
     const assistantMessageId = createChatSessionId()
@@ -2172,7 +2188,28 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
       })
 
       if (!res.ok) {
-        throw new Error(`Proxy error: ${res.status}`)
+        // Show the backend's real reason (e.g. AI not configured) instead of
+        // pretending the service is just "taking a break".
+        let serverReply = ''
+        try {
+          const errorData = await res.json()
+          serverReply = errorData?.reply || ''
+        } catch {
+          serverReply = ''
+        }
+        setChatMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === assistantMessageId
+              ? {
+                  ...msg,
+                  text: serverReply || '⚠️ Our AI service is currently taking a break. In a health emergency, please contact a doctor immediately!',
+                  isError: true,
+                  isLoading: false,
+                }
+              : msg,
+          ),
+        )
+        return
       }
 
       const reader = res.body?.getReader()
@@ -2807,6 +2844,13 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
             <span>🧾</span> Find Service
           </button>
           <button
+            className={`nav-item ${activePage === 'profile' ? 'active' : ''}`}
+            onClick={() => setActivePage('profile')}
+            title="View your saved hospitals"
+          >
+            <span>❤️</span> Saved Hospitals
+          </button>
+          <button
             className={`nav-item ${activePage === 'history' ? 'active' : ''}`}
             onClick={() => setActivePage('history')}
             title="View your appointment history and upcoming visits"
@@ -3049,11 +3093,15 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
 
             <div className="search-banner-dark">
               <h2>Find Healthcare Services</h2>
-              <div className="location-pill">Live hospitals near you</div>
+              {/* Only claim "Live" when the data actually came from OpenStreetMap;
+                  synthetic rows are labelled "Sample data" by the backend. */}
+              <div className="location-pill">{hospitalsLoading ? 'Finding hospitals near you' : nearbyMapHospitals.length > 0 && nearbyMapHospitals[0]?.source === 'OpenStreetMap' ? 'Live hospitals near you' : 'Sample hospitals near you'}</div>
               <div style={{ marginTop: '10px', color: '#a0b5c7', fontSize: '0.9rem' }}>
-                {nearbyMapHospitals.length > 0
-                  ? `${nearbyMapHospitals.length} hospitals found within 200m to 50km`
-                  : 'Loading live hospital data...'}
+                {hospitalsLoading
+                  ? 'Loading hospital data...'
+                  : nearbyMapHospitals.length > 0
+                    ? `${nearbyMapHospitals.length} hospitals found within 200m to 50km`
+                    : 'No hospital data available right now. Please try again later.'}
               </div>
             </div>
 
@@ -3081,7 +3129,7 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
               ))}
             </div>
 
-            <h3 className="section-title-dark" style={{ marginBottom: '8px' }}>{visibleHospitals.length} Live Hospitals Found</h3>
+            <h3 className="section-title-dark" style={{ marginBottom: '8px' }}>{visibleHospitals.length} {nearbyMapHospitals.length > 0 && nearbyMapHospitals[0]?.source === 'OpenStreetMap' ? 'Live' : 'Sample'} Hospitals Found</h3>
             <div style={{ marginBottom: '16px', color: '#7a8ba7', fontSize: '0.9rem' }}>
               Sorted by nearest distance from your live location
             </div>
@@ -4164,7 +4212,7 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
                     onKeyPress={(e) => e.key === 'Enter' && handleAIChat()}
                     disabled={isSending}
                   />
-                  <button className="ai-send-btn" onClick={handleAIChat} disabled={isSending}>
+                  <button className="ai-send-btn" onClick={() => handleAIChat()} disabled={isSending}>
                     {isSending ? '...' : 'Send'}
                   </button>
                 </div>

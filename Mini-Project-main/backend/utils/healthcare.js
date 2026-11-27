@@ -149,8 +149,10 @@ const generateSyntheticHospitals = (origin, total = 134) => {
   if (!origin) return FALLBACK_HOSPITALS
 
   return Array.from({ length: total }, (_, index) => {
+    // Pair prefix/suffix by index blocks so names stay unique across all 134 rows
+    // (index % 16 + index % 8 repeated the same name ~8 times).
     const prefix = SYNTHETIC_PREFIXES[index % SYNTHETIC_PREFIXES.length]
-    const suffix = SYNTHETIC_SUFFIXES[index % SYNTHETIC_SUFFIXES.length]
+    const suffix = SYNTHETIC_SUFFIXES[Math.floor(index / SYNTHETIC_PREFIXES.length) % SYNTHETIC_SUFFIXES.length]
     const area = SYNTHETIC_AREAS[index % SYNTHETIC_AREAS.length]
     const specialty = SYNTHETIC_SPECIALTIES[index % SYNTHETIC_SPECIALTIES.length]
     const name = `${prefix} ${suffix}`
@@ -577,7 +579,16 @@ const normalizeFallbackHospital = (hospital, index, origin) => {
   }
 }
 
+// Overpass rate-limits anonymous requests (429s); identify the app and reuse a
+// fresh result briefly so one user session does not hammer it.
+let overpassCache = null
+
 const fetchFromOverpass = async (lat, lng, radiusKm) => {
+  const cacheKey = `${Number(lat).toFixed(3)},${Number(lng).toFixed(3)},${radiusKm}`
+  if (overpassCache && overpassCache.key === cacheKey && Date.now() - overpassCache.at < 60 * 1000) {
+    return overpassCache.data
+  }
+
   const query = `
     [out:json][timeout:60];
     (
@@ -594,7 +605,9 @@ const fetchFromOverpass = async (lat, lng, radiusKm) => {
   let lastError = null
   for (const endpoint of endpoints) {
     try {
-      const res = await fetch(`${endpoint}?data=${encodeURIComponent(query)}`)
+      const res = await fetch(`${endpoint}?data=${encodeURIComponent(query)}`, {
+        headers: { 'User-Agent': 'HealthcareHub/1.0' },
+      })
       if (!res.ok) {
         throw new Error(`Overpass request failed with status ${res.status}`)
       }
@@ -622,6 +635,7 @@ const fetchFromOverpass = async (lat, lng, radiusKm) => {
         .sort((a, b) => a.distanceKm - b.distanceKm)
 
       if (hospitals.length > 0) {
+        overpassCache = { key: cacheKey, at: Date.now(), data: hospitals }
         return hospitals
       }
     } catch (error) {
@@ -643,10 +657,16 @@ const fetchLiveHospitals = async ({ lat, lng, radiusKm = 50 } = {}) => {
 
   const liveHospitals = await fetchFromOverpass(lat, lng, radiusKm)
   if (liveHospitals.length > 0) {
-    return liveHospitals
+    return uniqueBy(liveHospitals, (hospital) => `${hospital.name}|${hospital.address}`)
   }
 
-  return generateSyntheticHospitals({ lat, lng }, 134)
+  // No live data: sample hospitals, labelled as such — never presented as live listings.
+  return uniqueBy(
+    generateSyntheticHospitals({ lat, lng }, 134)
+      .filter((hospital) => typeof hospital.distanceKm !== 'number' || hospital.distanceKm >= 0.2)
+      .map((hospital) => ({ ...hospital, source: 'Sample data' })),
+    (hospital) => hospital.name,
+  )
 }
 
 const getNearbyPlaces = async (lat, lng) => {
@@ -711,8 +731,6 @@ const searchServices = async ({ lat, lng, query = '', radiusKm = 50 }) => {
   const normalizedQuery = query.trim().toLowerCase()
   if (!normalizedQuery) return []
 
-  const queryTerms = normalizedQuery.split(/\s+/).filter(Boolean)
-
   const results = hospitals.map((hospital) => {
     const detail = buildHospitalDetail(hospital)
     const exactCatalog = SERVICE_PRICE_CATALOG.find((item) => item.hospital === hospital.name)
@@ -720,22 +738,28 @@ const searchServices = async ({ lat, lng, query = '', radiusKm = 50 }) => {
       .filter((service) => service.name.toLowerCase().includes(normalizedQuery))
       .map((service) => ({ ...service, availability: 'Confirmed' }))
 
-    const tokenText = [hospital.name, hospital.address, ...hospital.searchTokens, ...detail.specialties].join(' ').toLowerCase()
-    const likelyMatch = queryTerms.length > 0 && queryTerms.every((term) => tokenText.includes(term))
+    // Genuine matches only: a service whose name contains the query, or a service
+    // belonging to a specialty that matches the query. Never invent a service.
+    const derivedMatches = detail.services
+      .filter((service) => service.name.toLowerCase().includes(normalizedQuery))
+      .map((service) => ({
+        name: service.name,
+        price: estimateServicePrice({ serviceName: service.name, hospitalName: hospital.name, rating: hospital.rating }),
+        availability: 'Estimated',
+      }))
 
-    const matchedServices = exactMatches.length > 0
-      ? exactMatches
-      : [
-          {
-            name: normalizedQuery.toUpperCase() === normalizedQuery ? normalizedQuery : normalizedQuery.replace(/\b\w/g, (char) => char.toUpperCase()),
-            price: estimateServicePrice({
-              serviceName: normalizedQuery,
-              hospitalName: hospital.name,
-              rating: hospital.rating,
-            }),
-            availability: likelyMatch ? 'Estimated' : 'Likely Available',
-          },
-        ]
+    const matchingSpecialties = detail.specialties.filter((specialty) => specialty.toLowerCase().includes(normalizedQuery))
+    const specialtyServices = matchingSpecialties.flatMap((specialty) => {
+      const rule = SPECIALTY_RULES.find((item) => item.specialty === specialty)
+      return (rule?.services || []).map((name) => ({
+        name,
+        price: estimateServicePrice({ serviceName: name, hospitalName: hospital.name, rating: hospital.rating }),
+        availability: 'Estimated',
+      }))
+    })
+
+    const matchedServices = uniqueBy([...exactMatches, ...derivedMatches, ...specialtyServices], (service) => service.name)
+    if (matchedServices.length === 0) return null
 
     return {
       hospital: hospital.name,
@@ -746,7 +770,7 @@ const searchServices = async ({ lat, lng, query = '', radiusKm = 50 }) => {
     }
   })
 
-  return results.sort((a, b) => {
+  return results.filter(Boolean).sort((a, b) => {
     if (typeof a.distanceKm === 'number' && typeof b.distanceKm === 'number') return a.distanceKm - b.distanceKm
     if (typeof a.distanceKm === 'number') return -1
     if (typeof b.distanceKm === 'number') return 1

@@ -1,6 +1,7 @@
 import express from 'express'
 import cors from 'cors'
 import dotenv from 'dotenv'
+import { GoogleGenerativeAI } from '@google/generative-ai'
 import { fileURLToPath } from 'url'
 import path from 'path'
 import {
@@ -42,7 +43,8 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: true,
     service: 'healthcare-hub-backend',
-    aiProvider: 'ollama',
+    aiProvider: AI_PROVIDER,
+    geminiModel: AI_PROVIDER === 'gemini' ? GEMINI_MODEL : undefined,
     ollamaModel: process.env.OLLAMA_MODEL || 'llama3.2:1b',
     time: new Date().toISOString(),
   })
@@ -59,11 +61,40 @@ const GREETING_REPLY = 'Hi! How can I assist you today?'
 
 const isGreetingOnlyMessage = (message) => GREETING_ONLY_PATTERN.test(String(message || '').trim())
 
+// AI provider: Gemini when a key is configured (works on hosted backends like
+// Render), otherwise the local Ollama server. Set GEMINI_API_KEY on Render to
+// enable it; no key is ever hardcoded here.
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash'
+const AI_PROVIDER = GEMINI_API_KEY ? 'gemini' : 'ollama'
+
+let geminiClient = null
+const getGeminiClient = () => {
+  if (!geminiClient) geminiClient = new GoogleGenerativeAI(GEMINI_API_KEY)
+  return geminiClient
+}
+
+const AI_SYSTEM_PROMPT = 'You are a healthcare guidance assistant. Give complete and clear responses in markdown with these sections when relevant: **Possible reasons**, **What you can do now**, **Red flags**, **When to see a doctor**. Use short bullet points under each section. Never cut off mid-sentence. Never diagnose with certainty. For emergency symptoms, advise immediate medical help. Answer the user query directly and do not use generic greetings like "Hey sir, how can I assist today" unless the user sent only a greeting.'
+
+const callGemini = async (message) => {
+  const model = getGeminiClient().getGenerativeModel({ model: GEMINI_MODEL, systemInstruction: AI_SYSTEM_PROMPT })
+  const result = await model.generateContent(message)
+  return result.response.text()
+}
+
+const callGeminiStream = async (message, onChunk) => {
+  const model = getGeminiClient().getGenerativeModel({ model: GEMINI_MODEL, systemInstruction: AI_SYSTEM_PROMPT })
+  const result = await model.generateContentStream(message)
+  for await (const chunk of result.stream) {
+    const text = chunk.text()
+    if (text) onChunk(text)
+  }
+}
+
 const buildOllamaMessages = (message) => [
   {
     role: 'system',
-    content:
-      'You are a healthcare guidance assistant. Give complete and clear responses in markdown with these sections when relevant: **Possible reasons**, **What you can do now**, **Red flags**, **When to see a doctor**. Use short bullet  points under each section. Never cut off mid-sentence. Never diagnose with certainty. For emergency symptoms, advise immediate medical help. Answer the user query directly and do not use generic greetings like "Hey sir, how can I assist today" unless the user sent only a greeting.',
+    content: AI_SYSTEM_PROMPT,
   },
   {
     role: 'user',
@@ -101,6 +132,20 @@ app.post('/api/chat', async (req, res) => {
       return res.json({ reply: GREETING_REPLY })
     }
 
+    if (AI_PROVIDER === 'gemini') {
+      try {
+        const text = await callGemini(lastUserMessage)
+        return res.json({ reply: text })
+      } catch (error) {
+        console.error('Gemini API Error details:', error)
+        return res.status(502).json({
+          message: 'AI service error',
+          details: error.message,
+          reply: 'The AI service is not available right now. Please try again later.',
+        })
+      }
+    }
+
     const ollamaResponse = await fetch(`${OLLAMA_BASE_URL}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -126,7 +171,7 @@ app.post('/api/chat', async (req, res) => {
       message: 'AI service error',
       details: error.message,
       reply: isConnectionIssue
-        ? 'Ollama server is not reachable. Start Ollama and run: ollama pull llama3.2'
+        ? 'The AI assistant is not set up on this deployment yet. It needs a GEMINI_API_KEY on the backend, or a running Ollama server.'
         : "I'm having trouble thinking right now. Please try again.",
     })
   }
@@ -149,6 +194,25 @@ app.post('/api/chat/stream', async (req, res) => {
       res.flushHeaders?.()
       res.write(GREETING_REPLY)
       res.end()
+      return
+    }
+
+    if (AI_PROVIDER === 'gemini') {
+      res.status(200)
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+      res.setHeader('Cache-Control', 'no-cache, no-transform')
+      res.setHeader('Connection', 'keep-alive')
+      res.flushHeaders?.()
+      try {
+        await callGeminiStream(lastUserMessage, (text) => res.write(text))
+        res.end()
+      } catch (error) {
+        console.error('Gemini streaming API Error details:', error)
+        if (!res.headersSent) {
+          return res.status(502).json({ message: 'AI service error', details: error.message, reply: 'The AI service is not available right now. Please try again later.' })
+        }
+        res.end()
+      }
       return
     }
 
@@ -223,7 +287,7 @@ app.post('/api/chat/stream', async (req, res) => {
       message: 'AI service error',
       details: error.message,
       reply: isConnectionIssue
-        ? 'Ollama server is not reachable. Start Ollama and run: ollama pull llama3.2:1b'
+        ? 'The AI assistant is not set up on this deployment yet. It needs a GEMINI_API_KEY on the backend, or a running Ollama server.'
         : "I'm having trouble thinking right now. Please try again.",
     })
   }

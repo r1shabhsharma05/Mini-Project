@@ -131,7 +131,7 @@ export default function AdminPanel({ currentUser, onLogout }) {
           </div>
 
           <div className="a-metrics">
-            <div className="a-kpi"><div className="a-kpi-lbl">Hospitals (200m - 50km)</div><div className="a-kpi-val">{LISTED_HOSPITALS_200M_TO_50KM}</div></div>
+            <div className="a-kpi"><div className="a-kpi-lbl">Hospitals (200 m – 50 km radius)</div><div className="a-kpi-val">{LISTED_HOSPITALS_200M_TO_50KM}</div></div>
             <div className="a-kpi"><div className="a-kpi-lbl">Total Listed</div><div className="a-kpi-val">{metrics.total}</div></div>
             <div className="a-kpi"><div className="a-kpi-lbl">Pending</div><div className="a-kpi-val">{metrics.pending}</div></div>
             <div className="a-kpi"><div className="a-kpi-lbl">Verified</div><div className="a-kpi-val">{metrics.verified}</div></div>
