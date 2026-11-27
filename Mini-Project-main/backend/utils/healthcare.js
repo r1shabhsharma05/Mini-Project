@@ -606,6 +606,10 @@ const fetchFromOverpass = async (lat, lng, radiusKm) => {
   for (const endpoint of endpoints) {
     try {
       const res = await fetch(`${endpoint}?data=${encodeURIComponent(query)}`, {
+        // WHY: Overpass queues anonymous requests; without a client timeout a
+        // queued request hangs past 60s per endpoint (120s+ for both) and the
+        // API never answers. Abort at 15s so we fail fast into the fallback.
+        signal: AbortSignal.timeout(15000),
         headers: { 'User-Agent': 'HealthcareHub/1.0' },
       })
       if (!res.ok) {
