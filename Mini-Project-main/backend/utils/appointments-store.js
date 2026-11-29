@@ -44,9 +44,16 @@ const mapAppointmentToRow = (appointment) => ({
   hospital: appointment.hospital,
   patient_name: appointment.patientName || null,
   phone: appointment.phone || null,
+  // WHY: the JSON rows carry email and the file path keeps approval fields,
+  // but the Supabase path used to drop all of them, so a booked appointment
+  // lost its contact email and its pending/approved state on the live store.
+  email: appointment.email || null,
   doctor: appointment.doctor || null,
   specialty: appointment.specialty || null,
   status: appointment.status || 'Pending',
+  approval_status: appointment.approvalStatus || 'pending',
+  approved_at: appointment.approvedAt || null,
+  approved_by: appointment.approvedBy || null,
   notes: appointment.notes || null,
   created_at: appointment.createdAt || new Date().toISOString(),
 })
@@ -224,6 +231,9 @@ const approveAppointment = async ({ appointmentId, approvedBy }) => {
       .from(APPOINTMENTS_TABLE)
       .update({
         status: 'Confirmed',
+        approval_status: 'approved',
+        approved_at: new Date().toISOString(),
+        approved_by: approvedBy || null,
       })
       .eq('id', appointmentId)
       .select()
@@ -260,6 +270,9 @@ const rejectAppointment = async ({ appointmentId, approvedBy }) => {
       .from(APPOINTMENTS_TABLE)
       .update({
         status: 'Rejected',
+        approval_status: 'rejected',
+        approved_at: new Date().toISOString(),
+        approved_by: approvedBy || null,
       })
       .eq('id', appointmentId)
       .select()
@@ -292,9 +305,13 @@ export {
   addAppointment,
   approveAppointment,
   deleteAppointmentForUser,
+  getSupabaseClient,
   listAllAppointments,
   listAppointmentsForDoctor,
   listAppointmentsForUser,
+  mapAppointmentToRow,
+  mapRowToAppointment,
+  normalizeDoctorName,
   readAppointments,
   rejectAppointment,
 }

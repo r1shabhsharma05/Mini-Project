@@ -25,6 +25,8 @@ import {
   deleteFavoriteHospitalForUser,
   listFavoriteHospitalsForUser,
 } from './utils/favorites-store.js'
+import { assertDoctorBookable } from './utils/doctor-verification.js'
+import { maybeSendBookingReminder } from './utils/reminders.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -65,7 +67,7 @@ const isGreetingOnlyMessage = (message) => GREETING_ONLY_PATTERN.test(String(mes
 // Render), otherwise the local Ollama server. Set GEMINI_API_KEY on Render to
 // enable it; no key is ever hardcoded here.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash'
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash' // WHY: Google retired gemini-2.0-flash (live 404, 29 Nov 2026) and its own error names gemini-3.8-flash as the replacement.
 const AI_PROVIDER = GEMINI_API_KEY ? 'gemini' : 'ollama'
 
 let geminiClient = null
@@ -399,9 +401,20 @@ app.post('/api/appointments', async (req, res) => {
       return res.status(400).json({ error: 'userId, detail, and form are required' })
     }
 
+    // WHY: a real doctor profile that is still pending/rejected must not be
+    // bookable through a direct API call; the UI only offers verified doctors
+    // but the endpoint itself is public to any caller with a userId.
+    const verification = await assertDoctorBookable(form.doctor)
+    if (verification.blocked) {
+      return res.status(403).json({ error: `This doctor is ${verification.status} verification and cannot be booked yet.` })
+    }
+
     const appointment = createAppointmentRecord({ detail, form, userId })
     const savedAppointment = await addAppointment(appointment)
-    res.status(201).json({ appointment: savedAppointment || appointment })
+    const saved = savedAppointment || appointment
+    // Fire-and-forget: a reminder failure must never fail the booking.
+    void maybeSendBookingReminder(saved)
+    res.status(201).json({ appointment: saved })
   } catch (error) {
     console.error('Appointment create error:', error)
     res.status(500).json({ error: 'Failed to save appointment' })

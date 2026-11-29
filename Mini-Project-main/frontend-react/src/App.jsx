@@ -1,5 +1,6 @@
 import React, { useState, useEffect, Component } from 'react'
 import { supabaseClient } from './utils/supabase'
+import { fetchProfileRole } from './utils/profileRole'
 import LandingPage from './components/LandingPage'
 import Dashboard from './components/Dashboard'
 import DoctorPanel from './components/DoctorPanel'
@@ -65,6 +66,10 @@ function App() {
   const [isAuthChecking, setIsAuthChecking] = useState(true)
   const [isSignUpMode, setIsSignUpMode] = useState(false)
   const [authRole, setAuthRole] = useState('user')
+  // Panel shown is decided by profiles.role, fetched after login — never by
+  // user_metadata (client-settable) and never before the fetch resolves.
+  const [profileRole, setProfileRole] = useState('user')
+  const [isProfileRoleLoaded, setIsProfileRoleLoaded] = useState(false)
   const [showAuthModal, setShowAuthModal] = useState(false)
   const [authError, setAuthError] = useState('')
   const [navScrolled, setNavScrolled] = useState(false)
@@ -84,11 +89,14 @@ function App() {
     const { data: { subscription } } = supabaseClient.auth.onAuthStateChange((_event, session) => {
       setCurrentUser(session?.user || null)
       if (session?.user) {
-        const roleFromSession =
-          session.user.user_metadata?.role ||
-          session.user.user_metadata?.account_type ||
-          'user'
-        setAuthRole(roleFromSession === 'doctor' ? 'doctor' : roleFromSession === 'admin' ? 'admin' : 'user')
+        setIsProfileRoleLoaded(false)
+        fetchProfileRole(session.user.id, supabaseClient).then((role) => {
+          setProfileRole(role)
+          setIsProfileRoleLoaded(true)
+        })
+      } else {
+        setProfileRole('user')
+        setIsProfileRoleLoaded(true)
       }
     })
     return () => subscription.unsubscribe()
@@ -148,11 +156,12 @@ function App() {
       const { data: { session }, error } = await supabaseClient.auth.getSession()
       if (error) throw error
       setCurrentUser(session?.user || null)
-      const roleFromSession =
-        session?.user?.user_metadata?.role ||
-        session?.user?.user_metadata?.account_type ||
-        'user'
-      setAuthRole(roleFromSession === 'doctor' ? 'doctor' : roleFromSession === 'admin' ? 'admin' : 'user')
+      if (session?.user) {
+        setProfileRole(await fetchProfileRole(session.user.id, supabaseClient))
+      } else {
+        setProfileRole('user')
+      }
+      setIsProfileRoleLoaded(true)
     } catch (err) {
       console.error('Authentication check failed:', err.message)
       setCurrentUser(null)
@@ -175,15 +184,12 @@ function App() {
     setAuthError('')
   }
 
-  const currentUserRole =
-    currentUser?.user_metadata?.role ||
-    currentUser?.user_metadata?.account_type ||
-    authRole
+  const currentUserRole = profileRole
 
   return (
     <AppErrorBoundary>
     <div className="app">
-      {isAuthChecking ? (
+      {isAuthChecking || (currentUser && !isProfileRoleLoaded) ? (
         <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: '#06101a', color: '#e8ecf4' }}>
           <div style={{ textAlign: 'center' }}>
             <div style={{ width: '42px', height: '42px', borderRadius: '50%', border: '4px solid rgba(0,212,170,0.2)', borderTopColor: '#00d4aa', margin: '0 auto 14px', animation: 'spin 0.9s linear infinite' }} />

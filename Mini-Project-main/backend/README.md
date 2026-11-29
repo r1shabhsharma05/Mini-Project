@@ -27,7 +27,7 @@ Database schema and SQL migrations now live in `../database/`.
 
 2. **Setup Environment:**
    Create `backend/.env` manually (there is no `.env.example` in the repo) and add your API keys:
-  - `GEMINI_API_KEY` - Google Gemini key. When set, `/api/chat` and `/api/chat/stream` use Gemini (this is what hosted deployments like Render need, since Ollama does not run there). Optional: `GEMINI_MODEL` (default: `gemini-2.0-flash`).
+  - `GEMINI_API_KEY` - Google Gemini key. When set, `/api/chat` and `/api/chat/stream` use Gemini (this is what hosted deployments like Render need, since Ollama does not run there). Optional: `GEMINI_MODEL` (default: `gemini-3.8-flash`).
   - `OLLAMA_BASE_URL` - Ollama server URL (default: `http://127.0.0.1:11434`). Used only when no `GEMINI_API_KEY` is set.
   - `OLLAMA_MODEL` - Local model name (default: `llama3.2:1b`)
    - `PORT` - Server port (default: 5001)
@@ -102,7 +102,7 @@ Database schema and SQL migrations now live in `../database/`.
 PORT=5001                          # Server port
 NODE_ENV=development               # Environment (development/production)
 GEMINI_API_KEY=                    # Gemini key; when set, chat uses Gemini instead of Ollama
-GEMINI_MODEL=gemini-2.0-flash      # Gemini model (optional)
+GEMINI_MODEL=gemini-3.8-flash      # Gemini model (optional)
 OLLAMA_BASE_URL=http://127.0.0.1:11434  # Local Ollama server URL (fallback when no Gemini key)
 OLLAMA_MODEL=llama3.2:1b           # Faster local model name
 OVERPASS_URL=...                   # Optional: Custom Overpass API endpoint

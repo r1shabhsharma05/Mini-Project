@@ -182,8 +182,8 @@ This sets up tables, RLS policies, and automated profile trigger logic.
 
 ## Deployment (live)
 
-- **Frontend — Vercel:** project `healthcare-hub`, root directory `Mini-Project-main/frontend-react`, auto-deploys from `main`. Production env vars are set in the Vercel dashboard only: `VITE_BACKEND_URL`, `VITE_SUPABASE_URL`. (`VITE_SUPABASE_ANON_KEY` is intentionally unset there — the code currently falls back to a hardcoded key; see Known limitations.)
-- **Backend — Render:** service `healthcare-hub-backend` (free Web Service), root directory `Mini-Project-main/backend`, auto-deploys from `main`. Only env var set: `NODE_ENV=production`. Add `GEMINI_API_KEY` (optionally `GEMINI_MODEL`, default `gemini-2.0-flash`) in the Render dashboard to turn the AI assistant on.
+- **Frontend — Vercel:** project `healthcare-hub`, root directory `Mini-Project-main/frontend-react`, auto-deploys from `main`. Production env vars are set in the Vercel dashboard only: `VITE_BACKEND_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (required — the app fails fast without it; there is no hardcoded fallback). Rotate the anon key first in Supabase Dashboard → Settings → API: the old key was committed in public git history.
+- **Backend — Render:** service `healthcare-hub-backend` (free Web Service), root directory `Mini-Project-main/backend`, auto-deploys from `main`. Only env var set: `NODE_ENV=production`. Add `GEMINI_API_KEY` (optionally `GEMINI_MODEL`, default `gemini-3.8-flash`) in the Render dashboard to turn the AI assistant on.
 - No `.env` file is committed anywhere; deploys come from GitHub `main` only.
 
 ## Security Practices
@@ -199,7 +199,6 @@ This sets up tables, RLS policies, and automated profile trigger logic.
 - Hospital data is live OpenStreetMap/Overpass data when that API answers within 15s per attempt; otherwise the app serves clearly labelled sample data. Overpass is slow or unresponsive at times.
 - Email signup does not require verification yet — Supabase "Confirm email" is off.
 - Google sign-in opens the account chooser; the full callback back into the app still needs a real-account test.
-- Two security clean-ups are still open in the public source: a hardcoded Supabase anon-key fallback in `frontend-react/src/utils/supabase.js` (remove it and rotate the key) and a hardcoded admin email/password check in `frontend-react/src/components/AuthModal.jsx` (replace with a Supabase admin role). The demo credential hint was removed from the login screen, but the credential itself is still in the repo.
 
 ## Suggested Improvements
 

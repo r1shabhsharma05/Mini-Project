@@ -86,6 +86,14 @@ const mapRowToFavorite = (row) => ({
   createdAt: row.created_at,
 })
 
+const mapFavoriteToRow = (favorite) => ({
+  id: favorite.id,
+  user_id: favorite.userId,
+  hospital_key: favorite.hospitalKey,
+  hospital_data: favorite.hospital,
+  created_at: favorite.createdAt,
+})
+
 const listFavoriteHospitalsForUser = async (userId) => {
   const supabaseClient = getSupabaseClient()
 
@@ -117,13 +125,7 @@ const addFavoriteHospital = async ({ userId, hospital }) => {
   const supabaseClient = getSupabaseClient()
 
   if (supabaseClient) {
-    const row = {
-      id: favoriteId,
-      user_id: userId,
-      hospital_key: hospitalKey,
-      hospital_data: hospital,
-      created_at: createdAt,
-    }
+    const row = mapFavoriteToRow({ id: favoriteId, userId, hospitalKey, hospital, createdAt })
 
     const { data, error } = await supabaseClient
       .from(FAVORITES_TABLE)
@@ -191,4 +193,4 @@ const deleteFavoriteHospitalForUser = async ({ userId, favoriteId }) => {
   return deletedFavorite
 }
 
-export { addFavoriteHospital, deleteFavoriteHospitalForUser, listFavoriteHospitalsForUser }
+export { addFavoriteHospital, deleteFavoriteHospitalForUser, listFavoriteHospitalsForUser, mapFavoriteToRow, mapRowToFavorite, readFavorites }

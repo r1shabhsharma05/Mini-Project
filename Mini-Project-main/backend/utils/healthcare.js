@@ -1,3 +1,5 @@
+import { getCachedHospitals, getSeededHospitals, putCachedHospitals } from './overpass-cache.js'
+
 const SPECIALTY_RULES = [
   {
     match: ['cardio', 'heart', 'cardiac'],
@@ -583,13 +585,19 @@ const normalizeFallbackHospital = (hospital, index, origin) => {
 // fresh result briefly so one user session does not hammer it.
 let overpassCache = null
 
-const fetchFromOverpass = async (lat, lng, radiusKm) => {
-  const cacheKey = `${Number(lat).toFixed(3)},${Number(lng).toFixed(3)},${radiusKm}`
-  if (overpassCache && overpassCache.key === cacheKey && Date.now() - overpassCache.at < 60 * 1000) {
-    return overpassCache.data
-  }
+// Endpoint order verified 2026-11-29 from this VM: overpass-api.de answers but
+// was at capacity (502, queue full); overpass.private.coffee (the wiki's
+// current second endpoint) answers /api/status but its interpreter timed out;
+// overpass.kumi.systems answers /api/status (200) but its interpreter also
+// timed out. No endpoint returned a query that day, so try all three — the
+// DB cache + seeded table exist precisely because none of them is reliable.
+const OVERPASS_ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+]
 
-  const query = `
+const buildOverpassQuery = (lat, lng, radiusKm) => `
     [out:json][timeout:60];
     (
       nwr["amenity"="hospital"](around:${radiusKm * 1000},${lat},${lng});
@@ -597,13 +605,13 @@ const fetchFromOverpass = async (lat, lng, radiusKm) => {
     out center tags;
   `
 
-  const endpoints = [
-    'https://overpass-api.de/api/interpreter',
-    'https://overpass.kumi.systems/api/interpreter',
-  ]
-
+// Raw Overpass elements, trying each endpoint until one answers. Shared by the
+// live path below and the one-time seed script (which needs un-normalized rows).
+const fetchOverpassElements = async (lat, lng, radiusKm) => {
+  const query = buildOverpassQuery(lat, lng, radiusKm)
   let lastError = null
-  for (const endpoint of endpoints) {
+
+  for (const endpoint of OVERPASS_ENDPOINTS) {
     try {
       const res = await fetch(`${endpoint}?data=${encodeURIComponent(query)}`, {
         // WHY: Overpass queues anonymous requests; without a client timeout a
@@ -617,31 +625,7 @@ const fetchFromOverpass = async (lat, lng, radiusKm) => {
       }
 
       const data = await res.json()
-      const rawHospitals = Array.isArray(data.elements) ? data.elements : []
-      const seenHospitals = new Set()
-
-      const hospitals = rawHospitals
-        .map((hospital) => {
-          const latValue = hospital.lat ?? hospital.center?.lat
-          const lonValue = hospital.lon ?? hospital.center?.lon
-          if (typeof latValue !== 'number' || typeof lonValue !== 'number') return null
-
-          const distanceKm = getDistanceKm({ lat, lng }, { lat: latValue, lng: lonValue })
-          if (distanceKm < 0.2 || distanceKm > radiusKm) return null
-
-          const key = `${hospital.type || 'node'}-${hospital.id || `${latValue}-${lonValue}`}`
-          if (seenHospitals.has(key)) return null
-          seenHospitals.add(key)
-
-          return normalizeLiveHospital({ ...hospital, lat: latValue, lon: lonValue, distanceKm, displayName: hospital.tags?.name || hospital.tags?.operator || 'Hospital', displayAddress: getAddress(hospital) }, { lat, lng })
-        })
-        .filter(Boolean)
-        .sort((a, b) => a.distanceKm - b.distanceKm)
-
-      if (hospitals.length > 0) {
-        overpassCache = { key: cacheKey, at: Date.now(), data: hospitals }
-        return hospitals
-      }
+      return Array.isArray(data.elements) ? data.elements : []
     } catch (error) {
       lastError = error
     }
@@ -649,6 +633,50 @@ const fetchFromOverpass = async (lat, lng, radiusKm) => {
 
   if (lastError) {
     console.error('Overpass fetch failed:', lastError.message)
+  }
+
+  return []
+}
+
+const fetchFromOverpass = async (lat, lng, radiusKm) => {
+  const cacheKey = `${Number(lat).toFixed(3)},${Number(lng).toFixed(3)},${radiusKm}`
+  if (overpassCache && overpassCache.key === cacheKey && Date.now() - overpassCache.at < 60 * 1000) {
+    return overpassCache.data
+  }
+
+  // Persistent cache first: survives Render sleep/restart, unlike the 60s
+  // in-memory cache above. Only then hit the live endpoints.
+  const dbCached = await getCachedHospitals(lat, lng, radiusKm)
+  if (dbCached) {
+    overpassCache = { key: cacheKey, at: Date.now(), data: dbCached }
+    return dbCached
+  }
+
+  const rawHospitals = await fetchOverpassElements(lat, lng, radiusKm)
+  const seenHospitals = new Set()
+
+  const hospitals = rawHospitals
+    .map((hospital) => {
+      const latValue = hospital.lat ?? hospital.center?.lat
+      const lonValue = hospital.lon ?? hospital.center?.lon
+      if (typeof latValue !== 'number' || typeof lonValue !== 'number') return null
+
+      const distanceKm = getDistanceKm({ lat, lng }, { lat: latValue, lng: lonValue })
+      if (distanceKm < 0.2 || distanceKm > radiusKm) return null
+
+      const key = `${hospital.type || 'node'}-${hospital.id || `${latValue}-${lonValue}`}`
+      if (seenHospitals.has(key)) return null
+      seenHospitals.add(key)
+
+      return normalizeLiveHospital({ ...hospital, lat: latValue, lon: lonValue, distanceKm, displayName: hospital.tags?.name || hospital.tags?.operator || 'Hospital', displayAddress: getAddress(hospital) }, { lat, lng })
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.distanceKm - b.distanceKm)
+
+  if (hospitals.length > 0) {
+    overpassCache = { key: cacheKey, at: Date.now(), data: hospitals }
+    await putCachedHospitals(lat, lng, radiusKm, hospitals)
+    return hospitals
   }
 
   return []
@@ -662,6 +690,20 @@ const fetchLiveHospitals = async ({ lat, lng, radiusKm = 50 } = {}) => {
   const liveHospitals = await fetchFromOverpass(lat, lng, radiusKm)
   if (liveHospitals.length > 0) {
     return uniqueBy(liveHospitals, (hospital) => `${hospital.name}|${hospital.address}`)
+  }
+
+  // Live Overpass is down or at capacity: serve the seeded real OSM rows for
+  // this region (source stays 'OpenStreetMap' — they are real OSM data, just
+  // stored). Only if the seed table is empty do we fall back to synthetic rows.
+  const seededHospitals = await getSeededHospitals(lat, lng, radiusKm)
+  if (seededHospitals && seededHospitals.length > 0) {
+    const normalized = seededHospitals
+      .map((hospital) => normalizeLiveHospital(hospital, { lat, lng }))
+      .filter((hospital) => typeof hospital.distanceKm !== 'number' || hospital.distanceKm >= 0.2)
+      .sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity))
+    if (normalized.length > 0) {
+      return uniqueBy(normalized, (hospital) => `${hospital.name}|${hospital.address}`)
+    }
   }
 
   // No live data: sample hospitals, labelled as such — never presented as live listings.
@@ -874,6 +916,7 @@ export {
   createAppointmentRecord,
   estimateServicePrice,
   fetchLiveHospitals,
+  fetchOverpassElements,
   getNearbyPlaces,
   getDistanceKm,
   getHospitalSearchTokens,

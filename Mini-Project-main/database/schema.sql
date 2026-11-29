@@ -7,7 +7,7 @@ CREATE TABLE public.profiles (
   avatar_url TEXT,
   username TEXT UNIQUE,
   member_id TEXT UNIQUE,
-  login_password TEXT
+  role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'doctor', 'admin'))
 );
 
 -- Documents Table
@@ -117,7 +117,7 @@ CREATE SEQUENCE IF NOT EXISTS public.profile_member_id_seq START WITH 1231;
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS trigger AS $$
 BEGIN
-  INSERT INTO public.profiles (id, name, username, member_id)
+  INSERT INTO public.profiles (id, name, username, member_id, role)
   VALUES (
     new.id, 
     new.raw_user_meta_data->>'full_name', 
@@ -126,7 +126,10 @@ BEGIN
       '%s@%s',
       public.member_id_base(COALESCE(new.raw_user_meta_data->>'first_name', new.raw_user_meta_data->>'full_name'), new.email),
       nextval('public.profile_member_id_seq')
-    )
+    ),
+    -- Client-set metadata is untrusted: only 'doctor' is copied, anything
+    -- else (including 'admin') lands as 'user'. Admin is granted manually.
+    CASE WHEN new.raw_user_meta_data->>'role' = 'doctor' THEN 'doctor' ELSE 'user' END
   );
   RETURN new;
 END;

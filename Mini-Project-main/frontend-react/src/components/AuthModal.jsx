@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { supabaseClient } from '../utils/supabase'
+import { fetchProfileRole } from '../utils/profileRole'
 
 const STYLES = `
 @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Syne:wght@400;600;700;800&family=Space+Grotesk:wght@300;400;500;600;700&family=Italiana&display=swap');
@@ -524,78 +525,33 @@ export default function AuthModal({ isOpen, onClose, isSignUpMode, setIsSignUpMo
         setCanContinueAfterSuccess(true)
         setSuccessMessage(`${normalizedRole === 'doctor' ? 'Doctor' : 'User'} account created successfully!`)
       } else {
-        if (normalizedRole === 'admin') {
-          if (email.trim().toLowerCase() !== 'admin@gmail.com' || password !== 'admin123') {
-            throw new Error('Invalid admin credentials.')
-          }
-          result = await supabaseClient.auth.signInWithPassword({ email, password })
+        result = await supabaseClient.auth.signInWithPassword({ email, password })
+        if (result.error) throw result.error
+        setCanContinueAfterSuccess(true)
 
-          const invalidLogin = /invalid login credentials/i.test(String(result?.error?.message || ''))
-          if (result.error && invalidLogin) {
-            const signUpResult = await supabaseClient.auth.signUp({
-              email,
-              password,
-              options: {
-                data: {
-                  first_name: 'System',
-                  last_name: 'Admin',
-                  full_name: 'System Admin',
-                  role: 'admin',
-                  account_type: 'admin',
-                  doctor_profile_completed: true,
-                  verification_status: 'verified',
-                },
-                emailRedirectTo: window.location.origin,
-              },
-            })
+        // Admin is decided by profiles.role (server-side), never by
+        // user_metadata — metadata is client-settable at signup.
+        const signedInRole = await fetchProfileRole(result?.data?.user?.id, supabaseClient)
 
-            if (signUpResult.error) throw signUpResult.error
-            result = await supabaseClient.auth.signInWithPassword({ email, password })
-          }
-
-          if (result.error) throw result.error
-
-          const { error: metaError } = await supabaseClient.auth.updateUser({
-            data: {
-              role: 'admin',
-              account_type: 'admin',
-              full_name: 'System Admin',
-            },
-          })
-          if (metaError) throw metaError
-
-          setCanContinueAfterSuccess(true)
-          setSuccessMessage('Welcome Admin!')
-        } else {
-          result = await supabaseClient.auth.signInWithPassword({ email, password })
-          if (result.error) throw result.error
-          setCanContinueAfterSuccess(true)
-
-          const signedInRole =
-            result?.data?.user?.user_metadata?.role ||
-            result?.data?.user?.user_metadata?.account_type ||
-            'user'
-
-          if (normalizedRole === 'doctor' && signedInRole !== 'doctor') {
-            throw new Error('This account is not registered as doctor. Please use correct login type.')
-          }
-
-          if (normalizedRole === 'admin' && signedInRole !== 'admin') {
-            throw new Error('This account is not an admin account.')
-          }
-
-          if (normalizedRole === 'user' && signedInRole !== 'user') {
-            throw new Error('This account is not a user account. Please use correct login type.')
-          }
-
-          setSuccessMessage(
-            normalizedRole === 'doctor'
-              ? 'Welcome Doctor!'
-              : normalizedRole === 'admin'
-                ? 'Welcome Admin!'
-                : 'Welcome back!',
-          )
+        if (normalizedRole === 'doctor' && signedInRole !== 'doctor') {
+          throw new Error('This account is not registered as doctor. Please use correct login type.')
         }
+
+        if (normalizedRole === 'admin' && signedInRole !== 'admin') {
+          throw new Error('This account is not an admin account.')
+        }
+
+        if (normalizedRole === 'user' && signedInRole !== 'user') {
+          throw new Error('This account is not a user account. Please use correct login type.')
+        }
+
+        setSuccessMessage(
+          normalizedRole === 'doctor'
+            ? 'Welcome Doctor!'
+            : normalizedRole === 'admin'
+              ? 'Welcome Admin!'
+              : 'Welcome back!',
+        )
       }
       setShowSuccess(true)
       setTimeout(() => { onAuthSuccess() }, 1800)

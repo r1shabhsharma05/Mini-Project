@@ -732,13 +732,6 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
     return `${base}@${numeric}`
   }
 
-  const getRandomPassword = () => {
-    const charset = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%'
-    const bytes = new Uint8Array(16)
-    window.crypto.getRandomValues(bytes)
-    return Array.from(bytes, (byte) => charset[byte % charset.length]).join('')
-  }
-
   const loadChatSessionsFromStorage = (userId) => {
     try {
       const storageKey = getChatHistoryStorageKey(userId)
@@ -935,7 +928,8 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
           ...prev,
           ...parsedProfile,
           fullName: parsedProfile.fullName || fullName,
-          password: parsedProfile.password || '',
+          // Never restore a stored password: the field only sets a new one.
+          password: '',
         }))
         return
       }
@@ -953,7 +947,6 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
         phone: initialProfile.phone,
         city: initialProfile.city,
         bio: initialProfile.bio,
-        password: initialProfile.password,
       }))
     } catch (error) {
       console.error('Failed to load profile draft:', error)
@@ -968,7 +961,6 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
         phone: profileDraft.phone,
         city: profileDraft.city,
         bio: profileDraft.bio,
-        password: profileDraft.password,
       }))
     } catch (error) {
       console.error('Failed to save profile draft:', error)
@@ -1279,7 +1271,6 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
     try {
       const authAvatarUrl = currentUser?.user_metadata?.avatar_url || currentUser?.app_metadata?.avatar_url || ''
       const authAvatarPath = currentUser?.user_metadata?.avatar_path || ''
-      const authPassword = currentUser?.user_metadata?.login_password || ''
 
       if (authAvatarUrl) {
         setAvatarUrl(authAvatarUrl)
@@ -1287,7 +1278,7 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
 
       const { data, error } = await supabaseClient
         .from('profiles')
-        .select('avatar_url, member_id, login_password')
+        .select('avatar_url, member_id')
         .eq('id', currentUser.id)
         .maybeSingle()
 
@@ -1319,52 +1310,6 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
         resolvedMemberId || getFallbackMemberId(data?.name || profileDraft.fullName || fullName, currentUser?.id),
       )
 
-      const provider = currentUser?.app_metadata?.provider || currentUser?.user_metadata?.provider
-      const storedPassword = String(data?.login_password || authPassword || profileDraft.password || '')
-
-      if (provider === 'google' && !storedPassword) {
-        const generatedPassword = getRandomPassword()
-        setProfilePassword(generatedPassword)
-        setProfileDraft((prev) => ({ ...prev, password: generatedPassword }))
-
-        try {
-          const { error: authUpdateError } = await supabaseClient.auth.updateUser({
-            password: generatedPassword,
-          })
-
-          if (authUpdateError) {
-            throw authUpdateError
-          }
-
-          const { error: profileUpdateError } = await supabaseClient
-            .from('profiles')
-            .upsert(
-              {
-                id: currentUser.id,
-                login_password: generatedPassword,
-                name: profileDraft.fullName || fullName,
-              },
-              { onConflict: 'id' },
-            )
-
-          await supabaseClient.auth.updateUser({
-            data: {
-              login_password: generatedPassword,
-            },
-          })
-
-          if (profileUpdateError) {
-            throw profileUpdateError
-          }
-        } catch (syncError) {
-          console.error('Failed to sync generated Google password:', syncError)
-        }
-
-        return
-      }
-
-      setProfilePassword(storedPassword)
-      setProfileDraft((prev) => ({ ...prev, password: storedPassword }))
     } catch (err) {
       console.error('Load avatar failed:', err.message)
       setProfileMemberId(getFallbackMemberId(profileDraft.fullName || fullName, currentUser?.id))
@@ -1373,11 +1318,6 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
       const fallbackAvatarUrl = await resolveAvatarFromStorage(authAvatarPath)
       if (fallbackAvatarUrl) {
         setAvatarUrl(fallbackAvatarUrl)
-      }
-
-      const localPassword = String(profileDraft.password || '')
-      if (localPassword) {
-        setProfilePassword(localPassword)
       }
     }
   }
@@ -1447,7 +1387,6 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
         const baseProfilePayload = {
           id: currentUser.id,
           avatar_url: avatarUrl,
-          login_password: nextPassword || null,
           name: profileDraft.fullName || fullName,
         }
 
@@ -1509,7 +1448,6 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
             city: profileDraft.city,
             bio: profileDraft.bio,
             avatar_url: avatarUrl || '',
-            login_password: nextPassword || profilePassword || '',
           },
         })
 
@@ -1519,7 +1457,8 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
 
         if (nextPassword) {
           setProfilePassword(nextPassword)
-          setProfileDraft((prev) => ({ ...prev, password: nextPassword }))
+          // Clear the typed password: it must not linger in state or storage.
+          setProfileDraft((prev) => ({ ...prev, password: '' }))
         }
 
         // Best-effort: assign real global sequential member_id (name@123x) if still missing/invalid.
@@ -3426,9 +3365,6 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
                   <div style={{ color: '#9de9d8', fontSize: '0.82rem', lineHeight: 1.6 }}>
                     Unique ID: {profileMemberId || getFallbackMemberId(profileDraft.fullName || fullName, currentUser?.id)}
                   </div>
-                  <div style={{ color: '#9de9d8', fontSize: '0.82rem', lineHeight: 1.6 }}>
-                    Password: {profileDraft.password ? 'Saved in profile' : 'Not set yet'}
-                  </div>
                 </div>
               </div>
 
@@ -3489,11 +3425,12 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
                   <label style={{ display: 'flex', flexDirection: 'column', gap: '8px', color: '#e8ecf4' }}>
                     <span style={{ fontSize: '0.85rem', color: '#7a8ba7' }}>Password</span>
                     <input
-                      type="text"
+                      type="password"
+                      autoComplete="new-password"
                       className="dark-input"
                       value={profileDraft.password}
                       onChange={(e) => handleProfileFieldChange('password', e.target.value)}
-                      placeholder="Generate or edit your login password"
+                      placeholder="Enter a new password to change it"
                       disabled={!isProfileEditing}
                     />
                   </label>
