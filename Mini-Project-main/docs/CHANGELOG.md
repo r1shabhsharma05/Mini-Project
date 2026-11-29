@@ -104,3 +104,7 @@ No push / deploy was made with this change. Apply order matters (below).
 
 ## 29 Nov 2026 — Admin view, booking date, chat stream fixes
 - Admins can now switch between the Admin Approval Panel and the patient dashboard (role-gate unchanged); booking date input commits on blur/submit with strict DD-MM-YYYY / YYYY-MM-DD parsing and a local-timezone default (was UTC); `/api/chat/stream` no longer ends empty on a streaming failure — it falls back to the one-shot Gemini call and returns a real 502 instead of an empty 200.
+
+## 29 Nov 2026 — Gemini/Ollama 30s fail-fast timeout
+- Live, `POST /api/chat` hung twice in a row (curl timeouts at 90s and 60s, code 000) while `/api/chat/stream` got Google's 503 "model currently experiencing high demand" in ~7s. Root cause: `callGemini` had no timeout, so a stalled Google call hung the route forever — same failure class as the Overpass hang (27 Nov, fixed with a 15s `AbortSignal` timeout).
+- `backend/server.js`: `callGemini` now passes `{ timeout: 30000 }` to the SDK's `generateContent` (the SDK takes the timeout as a request option and aborts the underlying fetch — `callGemini` uses the SDK, not raw fetch). 30s, not 15s: a Gemini answer can legitimately take longer than the 15s Overpass budget. The `/api/chat` catch turns the abort into a real 502 JSON. The Ollama branch of the same route got the same 30s guard (`AbortSignal.timeout` on its fetch). Nothing else changed. Follow-up, not done here: the `/api/chat/stream` route's own `generateContentStream` call and its two Ollama fetches are still unbounded.

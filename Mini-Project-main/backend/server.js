@@ -68,6 +68,11 @@ const isGreetingOnlyMessage = (message) => GREETING_ONLY_PATTERN.test(String(mes
 // enable it; no key is ever hardcoded here.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash' // WHY: Google retired gemini-2.0-flash (live 404, 29 Nov 2026) and its own error names gemini-3.8-flash as the replacement.
+// WHY 30s, not the 15s Overpass budget: a Gemini answer can legitimately take
+// longer than 15s, but a stalled Google call must fail fast — live, POST
+// /api/chat hung past 90s twice (29 Nov 2026) while the stream route got
+// Google's 503 in ~7s. Same failure class as the Overpass hang (27 Nov).
+const GEMINI_TIMEOUT_MS = 30000
 const AI_PROVIDER = GEMINI_API_KEY ? 'gemini' : 'ollama'
 
 let geminiClient = null
@@ -80,7 +85,11 @@ const AI_SYSTEM_PROMPT = 'You are a healthcare guidance assistant. Give complete
 
 const callGemini = async (message) => {
   const model = getGeminiClient().getGenerativeModel({ model: GEMINI_MODEL, systemInstruction: AI_SYSTEM_PROMPT })
-  const result = await model.generateContent(message)
+  // callGemini uses the @google/generative-ai SDK, not raw fetch — the SDK
+  // takes the timeout as a request option and aborts the underlying fetch.
+  // Without it a stalled Google call hangs the route forever; the /api/chat
+  // catch turns the abort into a 502 JSON instead.
+  const result = await model.generateContent(message, { timeout: GEMINI_TIMEOUT_MS })
   return result.response.text()
 }
 
@@ -152,6 +161,9 @@ app.post('/api/chat', async (req, res) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(createOllamaPayload(lastUserMessage, false)),
+      // Same 30s fail-fast guard as callGemini: an unbounded Ollama fetch
+      // hangs this route the same way a stalled Google call did.
+      signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
     })
 
     if (!ollamaResponse.ok) {

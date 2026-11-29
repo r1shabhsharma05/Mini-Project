@@ -69,6 +69,11 @@ function App() {
   // panels exist, this only switches which of their own views an admin sees.
   // The patient view for an admin shows only their own data, like any user.
   const [adminView, setAdminView] = useState('admin')
+  // WHY this state must stay: AuthModal's signup mode reads authRole
+  // (handleShowAuth + the AuthModal props below). Deleting it whitescreens
+  // the whole app with a ReferenceError on first render — build stays green
+  // because Vite does not check undefined identifiers.
+  const [authRole, setAuthRole] = useState('user')
   // Panel shown is decided by profiles.role, fetched after login — never by
   // user_metadata (client-settable) and never before the fetch resolves.
   const [profileRole, setProfileRole] = useState('user')
