@@ -13,7 +13,7 @@ backend/
 │   └── appointments-store.js  # Appointment persistence layer
 ├── server.js               # Main Express application with API routes
 ├── package.json            # Dependencies and scripts
-└── .env.example            # Environment variables template
+└── .env                    # Environment variables (create manually, never committed)
 ```
 
 Database schema and SQL migrations now live in `../database/`.
@@ -26,10 +26,7 @@ Database schema and SQL migrations now live in `../database/`.
    ```
 
 2. **Setup Environment:**
-   ```bash
-   cp .env.example .env
-   ```
-   Edit `.env` and add your API keys:
+   Create `backend/.env` manually (there is no `.env.example` in the repo) and add your API keys:
   - `GEMINI_API_KEY` - Google Gemini key. When set, `/api/chat` and `/api/chat/stream` use Gemini (this is what hosted deployments like Render need, since Ollama does not run there). Optional: `GEMINI_MODEL` (default: `gemini-2.0-flash`).
   - `OLLAMA_BASE_URL` - Ollama server URL (default: `http://127.0.0.1:11434`). Used only when no `GEMINI_API_KEY` is set.
   - `OLLAMA_MODEL` - Local model name (default: `llama3.2:1b`)
@@ -88,7 +85,7 @@ Database schema and SQL migrations now live in `../database/`.
 ## Key Features
 
 ### Healthcare Engine (`utils/healthcare.js`)
-- **Hospital Search:** Retrieves hospitals from Overpass API or falls back to 134 synthetic hospitals
+- **Hospital Search:** Retrieves hospitals from the Overpass API (two endpoints, 15s timeout per attempt, 60s cache) or falls back to generated sample hospitals (134 rows, de-duplicated and distance-filtered before serving)
 - **Service Pricing:** Estimates service costs based on hospital rating and service type
 - **Detail Enrichment:** Builds comprehensive hospital profiles with specialties, doctors, services, facilities
 - **Specialty Rules:** Derives specialties from hospital tags (cardiology, orthopedics, etc.)
@@ -115,7 +112,7 @@ OVERPASS_URL=...                   # Optional: Custom Overpass API endpoint
 
 - **Runtime:** Node.js
 - **Framework:** Express.js 4.19
-- **AI:** Ollama (local LLM)
+- **AI:** Gemini (when `GEMINI_API_KEY` is set) with local Ollama as fallback; honest 503 when neither is available
 - **Data:** JSON file storage (appointments)
 - **External APIs:** Overpass, Nominatim
 
@@ -130,7 +127,7 @@ This starts both frontend (5173) and backend (5001) services concurrently.
 
 ## Notes
 
-- Hospital data falls back to synthetic 134-hospital dataset if Overpass API fails
+- Hospital data falls back to a generated sample dataset (134 rows, de-duplicated and distance-filtered) if the Overpass API fails or is slow — each attempt times out after 15s
 - Appointments persist to local JSON file (suitable for development/demo)
 - Auth/profile management is handled by Supabase (frontend responsibility)
 - All API responses include error handling and fallback data

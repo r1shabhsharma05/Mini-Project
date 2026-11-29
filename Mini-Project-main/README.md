@@ -13,6 +13,12 @@
 	<img src="https://img.shields.io/badge/AI-Gemini-14532d?style=for-the-badge" alt="Gemini" />
 </p>
 
+## Live
+
+- **App:** https://healthcare-hub-nine.vercel.app/ (Vercel)
+- **API:** https://healthcare-hub-backend-5yp9.onrender.com (Render free tier — first request after idle can take ~50s to wake)
+- **Database/Auth:** Supabase project `yrwjqzbpdigjzzxmmqnm` (ap-southeast-1)
+
 ## Overview
 
 Healthcare Hub is a full-stack healthcare mini platform built to make medical discovery and appointment workflows simple, fast, and user-friendly.
@@ -31,7 +37,7 @@ It combines:
 - Hospital detail view with enriched healthcare information
 - Appointment creation, listing, and cancellation
 - Favorite hospitals management per user
-- AI health assistant endpoint using Gemini
+- AI health assistant (Gemini when `GEMINI_API_KEY` is set on the backend; otherwise the endpoint answers with an honest "not set up yet" message instead of a fake reply)
 - Row-Level Security (RLS) based data protection in Supabase
 
 ## Tech Stack
@@ -111,7 +117,7 @@ flowchart LR
 ### 2. Clone Repository
 
 ```bash
-git clone https://github.com/rish0000-dot/Mini-Project.git
+git clone https://github.com/r1shabhsharma05/Mini-Project.git
 cd Mini-Project/Mini-Project-main
 ```
 
@@ -174,12 +180,26 @@ Default local URLs:
 
 This sets up tables, RLS policies, and automated profile trigger logic.
 
+## Deployment (live)
+
+- **Frontend — Vercel:** project `healthcare-hub`, root directory `Mini-Project-main/frontend-react`, auto-deploys from `main`. Production env vars are set in the Vercel dashboard only: `VITE_BACKEND_URL`, `VITE_SUPABASE_URL`. (`VITE_SUPABASE_ANON_KEY` is intentionally unset there — the code currently falls back to a hardcoded key; see Known limitations.)
+- **Backend — Render:** service `healthcare-hub-backend` (free Web Service), root directory `Mini-Project-main/backend`, auto-deploys from `main`. Only env var set: `NODE_ENV=production`. Add `GEMINI_API_KEY` (optionally `GEMINI_MODEL`, default `gemini-2.0-flash`) in the Render dashboard to turn the AI assistant on.
+- No `.env` file is committed anywhere; deploys come from GitHub `main` only.
+
 ## Security Practices
 
-- Env isolation: no secrets in Git history
+- Env isolation: env files are git-ignored and never committed; keys are set in the Vercel/Render dashboards only
 - RLS policies enabled for user-scoped data access
 - API key handling through server-side configuration
 - Input validation and defensive error handling across API routes
+
+## Known limitations (honest status, 29 Nov 2026)
+
+- AI chat on the live deployment does not answer yet: no `GEMINI_API_KEY` is set on Render and Ollama cannot run there. The endpoint returns an honest 503 instead of a fake reply.
+- Hospital data is live OpenStreetMap/Overpass data when that API answers within 15s per attempt; otherwise the app serves clearly labelled sample data. Overpass is slow or unresponsive at times.
+- Email signup does not require verification yet — Supabase "Confirm email" is off.
+- Google sign-in opens the account chooser; the full callback back into the app still needs a real-account test.
+- Two security clean-ups are still open in the public source: a hardcoded Supabase anon-key fallback in `frontend-react/src/utils/supabase.js` (remove it and rotate the key) and a hardcoded admin email/password check in `frontend-react/src/components/AuthModal.jsx` (replace with a Supabase admin role). The demo credential hint was removed from the login screen, but the credential itself is still in the repo.
 
 ## Suggested Improvements
 
@@ -190,6 +210,7 @@ This sets up tables, RLS policies, and automated profile trigger logic.
 
 ## Recent fixes (27 Nov 2026)
 
+- Nearby hospitals no longer hang: each Overpass attempt now has a 15-second timeout (`AbortSignal.timeout`), so a slow Overpass falls back to labelled sample data instead of timing out after 120s+ (live: `/api/hospitals/nearby` answers in ~16s).
 - AI Assistant: the Send button now sends typed messages (it passed the click event into the chat handler); `/api/chat` uses Gemini when `GEMINI_API_KEY` is set and falls back to local Ollama, with an honest "not set up yet" message when neither is available.
 - Find Service returns only genuine matches (priced catalog services, derived services, or a matching specialty) instead of inventing a service for every hospital.
 - Favorites show real feedback (in-app message instead of a silent return / `window.alert`) and are reachable from the sidebar ("Saved Hospitals").
