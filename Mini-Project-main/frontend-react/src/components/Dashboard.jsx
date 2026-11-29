@@ -557,7 +557,7 @@ import { MOCK_HOSPITALS } from '../utils/constants'
 import { apiUrl, API_BASE_URL } from '../utils/api'
 import { buildHospitalDetail, createAppointmentRecord } from '../utils/hospitalDetails'
 
-function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setActiveFilter, onLogout }) {
+function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setActiveFilter, onLogout, onOpenAdminView }) {
   const suggestedServices = ['X-Ray', 'MRI', 'CT Scan', 'ECG', 'ICU Bed', 'Blood Test']
   const [avatarUrl, setAvatarUrl] = useState(null)
   const [profileDraft, setProfileDraft] = useState({
@@ -2809,6 +2809,15 @@ function Dashboard({ currentUser, activePage, setActivePage, activeFilter, setAc
           >
             <span>🤖</span> AI Assistant
           </button>
+          {onOpenAdminView && (
+            <button
+              className="nav-item"
+              onClick={onOpenAdminView}
+              title="Back to the admin approval panel"
+            >
+              <span>🛡️</span> Admin Panel
+            </button>
+          )}
         </div>
 
         <div className="sidebar-footer">

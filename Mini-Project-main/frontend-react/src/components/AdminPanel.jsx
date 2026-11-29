@@ -51,7 +51,7 @@ function formatStatus(status) {
   return String(status || 'pending').toLowerCase()
 }
 
-export default function AdminPanel({ currentUser, onLogout }) {
+export default function AdminPanel({ currentUser, onLogout, onOpenPatientView }) {
   const [filter, setFilter] = useState('pending')
   const [doctors, setDoctors] = useState([])
   const [isLoading, setIsLoading] = useState(false)
@@ -127,7 +127,12 @@ export default function AdminPanel({ currentUser, onLogout }) {
               <div className="a-title">Admin Approval Panel</div>
               <div className="a-sub">Review doctor profiles and manage verification workflow</div>
             </div>
-            <button type="button" className="a-logout" onClick={onLogout}>Logout</button>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              {onOpenPatientView && (
+                <button type="button" className="a-logout" onClick={onOpenPatientView}>Patient Dashboard</button>
+              )}
+              <button type="button" className="a-logout" onClick={onLogout}>Logout</button>
+            </div>
           </div>
 
           <div className="a-metrics">

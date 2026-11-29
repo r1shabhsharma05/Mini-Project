@@ -354,6 +354,51 @@ export const createAppointmentRecord = (detail, form, overrideHospitalName = nul
   notes: form.notes || `Booked through ${overrideHospitalName || detail.name}.`,
 })
 
+// WHY: toISOString() is UTC — in IST a default date built after 18:30 local
+// (or before 05:30) lands a day off the date the user sees. Build YYYY-MM-DD
+// from local components instead.
+export const toYmdLocal = (date) => {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+// Strict date parse for the booking form. Accepts the native date picker's
+// YYYY-MM-DD and a typed DD-MM-YYYY (or DD/MM/YYYY); returns YYYY-MM-DD or
+// null. Rejects impossible dates (31 Feb, month 13) and absurd years — the
+// native input lets 6-digit years through, which is how a typed date became
+// 13-01-12026 live.
+export const parseAppointmentDate = (value) => {
+  const raw = String(value || '').trim()
+  const ymd = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)
+  const dmy = raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/)
+  let year
+  let month
+  let day
+  if (ymd) {
+    year = Number(ymd[1])
+    month = Number(ymd[2])
+    day = Number(ymd[3])
+  } else if (dmy) {
+    day = Number(dmy[1])
+    month = Number(dmy[2])
+    year = Number(dmy[3])
+  } else {
+    return null
+  }
+  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null
+  const parsed = new Date(year, month - 1, day)
+  if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) return null
+  return toYmdLocal(parsed)
+}
+
+export const isBookableAppointmentDate = (value) => {
+  const normalized = parseAppointmentDate(value)
+  if (!normalized) return false
+  return normalized >= toYmdLocal(new Date())
+}
+
 export const getDefaultAppointmentForm = (detail) => {
   const preferredDoctor = detail?.doctors?.[0]?.name || ''
   const preferredSpecialty = detail?.doctors?.[0]?.specialty || detail?.specialties?.[0] || 'General Medicine'
@@ -364,7 +409,7 @@ export const getDefaultAppointmentForm = (detail) => {
     patientName: '',
     phone: '',
     email: '',
-    date: nextDate.toISOString().slice(0, 10),
+    date: toYmdLocal(nextDate),
     time: detail?.schedule?.[1] || APPOINTMENT_TIME_SLOTS[1],
     doctor: preferredDoctor,
     specialty: preferredSpecialty,

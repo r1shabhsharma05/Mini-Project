@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { APPOINTMENT_TIME_SLOTS, buildHospitalDetail, getDefaultAppointmentForm } from '../utils/hospitalDetails'
+import { APPOINTMENT_TIME_SLOTS, buildHospitalDetail, getDefaultAppointmentForm, isBookableAppointmentDate, parseAppointmentDate, toYmdLocal } from '../utils/hospitalDetails'
 
 function HospitalDetailPage({
   hospital,
@@ -18,6 +18,11 @@ function HospitalDetailPage({
     return hasPrebuiltDetail ? hospital : buildHospitalDetail(hospital)
   }, [hospital])
   const [form, setForm] = useState(() => getDefaultAppointmentForm(detail))
+  // The date input is committed only on blur/submit, not on every keystroke:
+  // a controlled type="date" re-renders per keystroke and wipes the segment
+  // being typed — that is how a typed date became 13-01-12026 live.
+  const [dateValue, setDateValue] = useState(() => getDefaultAppointmentForm(detail).date)
+  const [dateError, setDateError] = useState('')
   const bookingPanelRef = useRef(null)
 
   const isQuickServiceBooking = appointmentContext?.mode === 'service-quick'
@@ -35,6 +40,8 @@ function HospitalDetailPage({
       specialty: nextService || base.specialty,
       notes: isQuickServiceBooking ? `Service request: ${nextService}` : base.notes,
     })
+    setDateValue(base.date)
+    setDateError('')
   }, [detail.id, prefilledEmail, prefilledService, isQuickServiceBooking])
 
   useEffect(() => {
@@ -46,8 +53,30 @@ function HospitalDetailPage({
     setForm((prev) => ({ ...prev, [field]: value }))
   }
 
+  // Normalizes the typed/picked date and commits it to the form, or reverts
+  // to the last good date with a hint. Returns the committed YYYY-MM-DD or ''.
+  const commitDateValue = (raw) => {
+    const normalized = parseAppointmentDate(raw)
+    if (normalized && isBookableAppointmentDate(normalized)) {
+      updateField('date', normalized)
+      setDateValue(normalized)
+      setDateError('')
+      return normalized
+    }
+    setDateValue(form.date)
+    setDateError('Please pick today or a future date — use the calendar, or type DD-MM-YYYY.')
+    return ''
+  }
+
   const handleSubmit = (event) => {
     event.preventDefault()
+
+    const normalizedDate = parseAppointmentDate(dateValue)
+    if (!normalizedDate || !isBookableAppointmentDate(normalizedDate)) {
+      setDateValue(form.date)
+      setDateError('Please pick today or a future date — use the calendar, or type DD-MM-YYYY.')
+      return
+    }
 
     const normalizedService = String(form.service || form.specialty || '').trim()
 
@@ -55,6 +84,7 @@ function HospitalDetailPage({
       detail,
       form: {
         ...form,
+        date: normalizedDate,
         specialty: normalizedService || form.specialty,
         notes: form.notes || (normalizedService ? `Service request: ${normalizedService}` : ''),
       },
@@ -268,9 +298,17 @@ function HospitalDetailPage({
                 <input
                   className="detail-input"
                   type="date"
-                  value={form.date}
-                  onChange={(event) => updateField('date', event.target.value)}
+                  min={toYmdLocal(new Date())}
+                  value={dateValue}
+                  onChange={(event) => {
+                    setDateValue(event.target.value)
+                    setDateError('')
+                  }}
+                  onBlur={() => commitDateValue(dateValue)}
                 />
+                {dateError && (
+                  <span style={{ color: '#ffb4b4', fontSize: '0.8rem' }}>{dateError}</span>
+                )}
               </label>
 
               <label className="detail-field">

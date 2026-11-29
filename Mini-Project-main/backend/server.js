@@ -188,33 +188,72 @@ app.post('/api/chat/stream', async (req, res) => {
       return res.status(400).json({ error: 'message is required' })
     }
 
-    if (isGreetingOnlyMessage(lastUserMessage)) {
+    // Headers go out only once the first chunk exists. The old code flushed
+    // 200 first, so a streaming failure after that ended the response empty
+    // (live: HTTP 200, 0 bytes, twice) instead of a real error or answer.
+    const sendStreamHeaders = () => {
       res.status(200)
       res.setHeader('Content-Type', 'text/plain; charset=utf-8')
       res.setHeader('Cache-Control', 'no-cache, no-transform')
       res.setHeader('Connection', 'keep-alive')
+      res.setHeader('X-Accel-Buffering', 'no')
       res.flushHeaders?.()
+    }
+
+    if (isGreetingOnlyMessage(lastUserMessage)) {
+      sendStreamHeaders()
       res.write(GREETING_REPLY)
       res.end()
       return
     }
 
     if (AI_PROVIDER === 'gemini') {
-      res.status(200)
-      res.setHeader('Content-Type', 'text/plain; charset=utf-8')
-      res.setHeader('Cache-Control', 'no-cache, no-transform')
-      res.setHeader('Connection', 'keep-alive')
-      res.flushHeaders?.()
-      try {
-        await callGeminiStream(lastUserMessage, (text) => res.write(text))
-        res.end()
-      } catch (error) {
-        console.error('Gemini streaming API Error details:', error)
-        if (!res.headersSent) {
-          return res.status(502).json({ message: 'AI service error', details: error.message, reply: 'The AI service is not available right now. Please try again later.' })
+      let streamed = ''
+      let headersSent = false
+      const writeChunk = (text) => {
+        if (!text) return
+        if (!headersSent) {
+          sendStreamHeaders()
+          headersSent = true
         }
-        res.end()
+        streamed += text
+        res.write(text)
       }
+
+      try {
+        await callGeminiStream(lastUserMessage, writeChunk)
+      } catch (streamError) {
+        // The streaming call failed (live: Google 503 "high demand" on this
+        // model the same day). Fall through to the one-shot call below
+        // instead of ending an empty 200.
+        console.error('Gemini streaming API Error details:', streamError)
+      }
+
+      if (!streamed) {
+        // Stream yielded nothing: same one-shot call /api/chat uses, which
+        // answers live on this model/key.
+        try {
+          const text = await callGemini(lastUserMessage)
+          writeChunk(text)
+        } catch (fallbackError) {
+          console.error('Gemini fallback API Error details:', fallbackError)
+          if (!headersSent) {
+            return res.status(502).json({
+              message: 'AI service error',
+              details: fallbackError.message,
+              reply: 'The AI service is not available right now. Please try again later.',
+            })
+          }
+        }
+      }
+
+      if (!headersSent) {
+        // Last resort: never end a 200 with zero bytes — the client shows an
+        // empty bubble for that. Say so in plain text instead.
+        sendStreamHeaders()
+        res.write('The AI service is not available right now. Please try again later.')
+      }
+      res.end()
       return
     }
 
@@ -232,15 +271,30 @@ app.post('/api/chat/stream', async (req, res) => {
       })
     }
 
-    res.status(200)
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8')
-    res.setHeader('Cache-Control', 'no-cache, no-transform')
-    res.setHeader('Connection', 'keep-alive')
-    res.flushHeaders?.()
+    let streamed = ''
+    let ollamaHeadersSent = false
+    const writeOllamaChunk = (text) => {
+      if (!text) return
+      if (!ollamaHeadersSent) {
+        sendStreamHeaders()
+        ollamaHeadersSent = true
+      }
+      streamed += text
+      res.write(text)
+    }
 
     const reader = ollamaResponse.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
+
+    const writeParsedOllamaChunk = (raw) => {
+      try {
+        const chunk = JSON.parse(raw)
+        writeOllamaChunk(chunk?.message?.content || '')
+      } catch (parseError) {
+        console.error('Failed to parse Ollama stream chunk:', parseError)
+      }
+    }
 
     while (true) {
       const { done, value } = await reader.read()
@@ -252,38 +306,41 @@ app.post('/api/chat/stream', async (req, res) => {
 
       for (const line of lines) {
         const trimmed = line.trim()
-        if (!trimmed) continue
-
-        try {
-          const chunk = JSON.parse(trimmed)
-          const content = chunk?.message?.content || ''
-          if (content) {
-            res.write(content)
-          }
-        } catch (parseError) {
-          console.error('Failed to parse Ollama stream chunk:', parseError)
-        }
+        if (trimmed) writeParsedOllamaChunk(trimmed)
       }
     }
 
     buffer += decoder.decode()
 
     if (buffer.trim()) {
-      try {
-        const chunk = JSON.parse(buffer.trim())
-        const content = chunk?.message?.content || ''
-        if (content) {
-          res.write(content)
-        }
-      } catch (parseError) {
-        console.error('Failed to parse final Ollama stream chunk:', parseError)
+      writeParsedOllamaChunk(buffer.trim())
+    }
+
+    if (!streamed) {
+      // Stream produced nothing: one-shot Ollama call as fallback.
+      const fallback = await fetch(`${OLLAMA_BASE_URL}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(createOllamaPayload(lastUserMessage, false)),
+      })
+      if (fallback.ok) {
+        writeOllamaChunk(await extractOllamaText(fallback))
       }
     }
 
+    if (!ollamaHeadersSent) {
+      sendStreamHeaders()
+      res.write('The AI service is not available right now. Please try again later.')
+    }
     res.end()
   } catch (error) {
     console.error('Ollama streaming API Error details:', error)
     const isConnectionIssue = /ECONNREFUSED|fetch failed|ENOTFOUND/i.test(String(error?.message || ''))
+
+    if (res.headersSent) {
+      res.end()
+      return
+    }
 
     res.status(isConnectionIssue ? 503 : 500).json({
       message: 'AI service error',

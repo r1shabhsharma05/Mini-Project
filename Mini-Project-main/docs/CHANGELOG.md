@@ -101,3 +101,6 @@ No push / deploy was made with this change. Apply order matters (below).
 - To turn AI chat on: Rishabh adds his Gemini key via Vault, then set
   `GEMINI_API_KEY` in the Render dashboard (service
   `healthcare-hub-backend`) — see README Deployment section.
+
+## 29 Nov 2026 — Admin view, booking date, chat stream fixes
+- Admins can now switch between the Admin Approval Panel and the patient dashboard (role-gate unchanged); booking date input commits on blur/submit with strict DD-MM-YYYY / YYYY-MM-DD parsing and a local-timezone default (was UTC); `/api/chat/stream` no longer ends empty on a streaming failure — it falls back to the one-shot Gemini call and returns a real 502 instead of an empty 200.

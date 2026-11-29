@@ -65,7 +65,10 @@ function App() {
   const [currentUser, setCurrentUser] = useState(null)
   const [isAuthChecking, setIsAuthChecking] = useState(true)
   const [isSignUpMode, setIsSignUpMode] = useState(false)
-  const [authRole, setAuthRole] = useState('user')
+  // Admins can also use the patient UI — the role-gate still decides which
+  // panels exist, this only switches which of their own views an admin sees.
+  // The patient view for an admin shows only their own data, like any user.
+  const [adminView, setAdminView] = useState('admin')
   // Panel shown is decided by profiles.role, fetched after login — never by
   // user_metadata (client-settable) and never before the fetch resolves.
   const [profileRole, setProfileRole] = useState('user')
@@ -204,16 +207,37 @@ function App() {
           />
         </>
       ) : currentUserRole === 'admin' ? (
-        <AdminPanel
-          currentUser={currentUser}
-          onLogout={() => {
-            supabaseClient.auth.signOut()
-            setCurrentUser(null)
-            setAuthRole('user')
-            setActivePage('dashboard')
-            setActiveFilter('All')
-          }}
-        />
+        adminView === 'patient' ? (
+          <Dashboard
+            currentUser={currentUser}
+            activePage={activePage}
+            setActivePage={(nextPage) => setActivePage(sanitizeDashboardPage(nextPage))}
+            activeFilter={activeFilter}
+            setActiveFilter={(nextFilter) => setActiveFilter(sanitizeDashboardFilter(nextFilter))}
+            onOpenAdminView={() => setAdminView('admin')}
+            onLogout={() => {
+              supabaseClient.auth.signOut()
+              setCurrentUser(null)
+              setAuthRole('user')
+              setAdminView('admin')
+              setActivePage('dashboard')
+              setActiveFilter('All')
+            }}
+          />
+        ) : (
+          <AdminPanel
+            currentUser={currentUser}
+            onOpenPatientView={() => setAdminView('patient')}
+            onLogout={() => {
+              supabaseClient.auth.signOut()
+              setCurrentUser(null)
+              setAuthRole('user')
+              setAdminView('admin')
+              setActivePage('dashboard')
+              setActiveFilter('All')
+            }}
+          />
+        )
       ) : currentUserRole === 'doctor' ? (
         <DoctorPanel
           currentUser={currentUser}
